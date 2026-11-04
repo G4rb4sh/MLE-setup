@@ -93,6 +93,7 @@ class Brand:
     footer: str
     template: Path | None
     layouts: dict[str, str]
+    motion: bool
     grid: dict[str, float]
     docx: dict
     draft: bool
@@ -225,6 +226,10 @@ def load_brand(name_or_path: str | Path, cwd: Path | None = None, allow_draft: b
     if not isinstance(layouts, dict):
         raise BrandError("[deck.layouts] must be a table")
 
+    motion = deck.get("motion", False)
+    if not isinstance(motion, bool):
+        raise BrandError("deck.motion: expected true or false")
+
     grid = dict(GRID_DEFAULTS)
     for k, v in _table(data, "grid").items():
         if k not in GRID_DEFAULTS:
@@ -255,6 +260,7 @@ def load_brand(name_or_path: str | Path, cwd: Path | None = None, allow_draft: b
         footer=str(deck.get("footer", "")),
         template=template,
         layouts={str(k): str(v) for k, v in layouts.items()},
+        motion=motion,
         grid=grid,
         docx=docx,
         draft=draft,

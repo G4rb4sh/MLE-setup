@@ -184,3 +184,49 @@ def test_save_survives_check_crash(make_brand, tmp_path, capsys, monkeypatch):
     assert d.save(tmp_path / "o.pptx") == 1
     assert (tmp_path / "o.pptx").is_file()
     assert "odd shape" in capsys.readouterr().err
+
+
+def test_double_animation_on_a_placeholder_is_flagged():
+    from pptx import Presentation
+    from deck_check import check_presentation
+    from deck_motion import Step, build_timing
+    prs = Presentation()
+    layout = prs.slide_layouts[1]
+    body = next(p for p in layout.placeholders if p.placeholder_format.idx == 1)
+    build_timing(layout._element, [Step(body.shape_id, para=0)])
+    s = prs.slides.add_slide(layout)
+    s.placeholders[1].text_frame.text = "uno"
+    build_timing(s._element, [Step(s.placeholders[1].shape_id)])
+    assert "double_animation" in {i.kind for i in check_presentation(prs)}
+
+
+def test_module_change_states_are_not_reported_as_overlaps():
+    from deck import Deck
+    from deck_check import check_presentation
+    d = Deck("neutral", motion=True)
+    d.modules(["A", "B"])
+    d.section_slide("01", "A")
+    d.content_slide("K", "T")
+    d.section_slide("02", "B")
+    kinds = {(i.slide, i.kind) for i in check_presentation(d.prs)}
+    assert not {k for k in kinds if k[1] in ("overlap", "covered")}
+
+
+def test_placeholder_inherits_size_and_insets_from_its_layout():
+    from pptx import Presentation
+    from pptx.oxml import parse_xml
+    from pptx.util import Inches
+    from deck_check import check_presentation
+    prs = Presentation()
+    layout = prs.slide_layouts[5]                       # Title Only
+    ph = next(p for p in layout.placeholders if p.placeholder_format.idx == 0)
+    ph.left, ph.top, ph.width, ph.height = Inches(0.5), Inches(0.5), Inches(9), Inches(0.26)
+    body = ph._element.find(".//{http://schemas.openxmlformats.org/drawingml/2006/main}bodyPr")
+    for k in ("lIns", "tIns", "rIns", "bIns"):
+        body.set(k, "0")
+    ls = ph._element.find(".//{http://schemas.openxmlformats.org/drawingml/2006/main}lstStyle")
+    ls.append(parse_xml('<a:lvl1pPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                        '<a:defRPr sz="1200"/></a:lvl1pPr>'))
+    s = prs.slides.add_slide(layout)
+    s.shapes.title.text = "KICKER CORTO"
+    assert not [i for i in check_presentation(prs) if i.kind == "overflow"]

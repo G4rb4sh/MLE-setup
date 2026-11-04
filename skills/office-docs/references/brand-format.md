@@ -64,6 +64,7 @@ dark = "logo-dark.png"           # Word puts it on the cover band (dark backgrou
 [deck]
 footer = "Acme · Confidencial"   # drawn on content slides; Deck(brand, footer="...") overrides it
 template = "template.pptx"       # optional: decks start from this file (its slides removed)
+motion = true                    # optional: fades between slides and one-click-per-item entrances (default false)
 
 [deck.layouts]                   # only with a template: slide factory role = layout name in the template
 title = "Title Slide"
@@ -129,6 +130,9 @@ When `[deck] template` is set:
   mapped layouts. A role without a mapping is drawn as usual.
 - `blank_slide()` uses the template's "Blank" layout, or else the layout with
   the fewest placeholders, so the master's background shows through.
+- `title_slide(..., image=)` fills the title layout's picture placeholder.
+- Animations already in the template's layouts (e.g. a body that enters line by line) play as is; with
+  `motion = true` the components drawn on top add their own clicks after them.
 - Components and primitives are always drawn on top.
 
 Set `[colors] background` to the template's real background and leave

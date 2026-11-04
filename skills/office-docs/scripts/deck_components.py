@@ -71,14 +71,15 @@ class Components:
         return "primary" if (b + 0.05) / (a + 0.05) >= 3 else "on_primary"
 
     # ── slide factories ──
-    def _layout_slide(self, role, title, *texts, header_only=False):
+    def _layout_slide(self, role, title, *texts, header_only=False, image=None):
         """Slide on the template layout mapped to `role` (None if unmapped).
 
         The title goes into the title placeholder (named "title"); each non-empty text in `texts`
         fills the next subtitle placeholder, then body placeholders top to bottom. With
         `header_only` (the caller draws below the title) a body placeholder only takes text if it
         is small and not lower than the title; texts without a slot are dropped. Placeholders
-        left empty are removed so the slide shows no "Click to add" prompts.
+        left empty are removed so the slide shows no "Click to add" prompts. `image` fills the layout's
+        first picture placeholder (cropped to fill it), if it has one.
         """
         layout = self.layout(role)
         if layout is None:
@@ -86,6 +87,7 @@ class Components:
         if not any(ph.placeholder_format.type in TITLE_PLACEHOLDERS for ph in layout.placeholders):
             raise BrandError(f"deck.layouts.{role}: layout {layout.name!r} has no title placeholder")
         s = self.prs.slides.add_slide(layout)
+        self._new_slide_motion(s)
         self.page += 1
         phs = list(s.placeholders)
         t = next(ph for ph in phs if ph.placeholder_format.type in TITLE_PLACEHOLDERS)
@@ -98,17 +100,26 @@ class Components:
         )
         for ph, text in zip(slots, [x for x in texts if x]):
             ph.text_frame.text = text
+        pic_ph = next((ph for ph in phs if ph.placeholder_format.type == PP_PLACEHOLDER.PICTURE), None)
+        if image and pic_ph is not None:
+            pic_ph.insert_picture(str(image))
+            phs.remove(pic_ph)
         for ph in phs:
             if not (ph.has_text_frame and ph.text_frame.text.strip()):
                 ph._element.getparent().remove(ph._element)
         return s
 
-    def title_slide(self, kicker, title, subtitle):
-        s = self._layout_slide("title", title, subtitle, kicker)
+    def title_slide(self, kicker, title, subtitle, image=None):
+        """Cover. `image`: a photo in the layout's picture placeholder, or (drawn cover) the right 40%."""
+        s = self._layout_slide("title", title, subtitle, kicker, image=image)
         if s is not None:
             return s
         s = self.blank_slide("primary")
         w = self.W - 2.1
+        if image:
+            px = self.W * 0.6
+            self.image(s, image, px, 0, self.W - px, self.H, fit="cover")
+            w = px - 1.1 - 0.4
         self.rect(s, 0, 0, 0.28, self.H, fill="highlight")
         self.text(s, 1.1, 1.75, w, 0.4, kicker.upper(), size=15, color="highlight", font="heading", bold=True)
         self.text(s, 1.05, 2.2, w, 1.7, title, size=46, color="on_primary", font="heading", bold=True,
@@ -122,6 +133,11 @@ class Components:
     def section_slide(self, number, title, image=None, caption=None, kicker="SECCIÓN"):
         """Section divider; the kicker reads "{kicker} {number}"; with `image` the big number is replaced
         by the picture."""
+        if self._modules:
+            if image or caption:
+                raise ValueError("section_slide: image/caption are not supported after modules(); "
+                                 "module separators always show the big number")
+            return self._module_separator(number, title, kicker)
         label = f"{kicker} {number}".strip()
         s = self._layout_slide("section", title, label)
         if s is not None:
@@ -149,10 +165,13 @@ class Components:
         """Slide with header and footer (template layout: the master's); returns (slide, body top in inches)."""
         s = self._layout_slide("content", title, kicker, header_only=True)
         if s is not None:  # footer and page number come from the template master, not drawn
-            return s, max(ph.top + ph.height for ph in s.placeholders) / EMU_PER_IN + 0.25
-        s = self.blank_slide()
-        top = self.header(s, kicker, title)
-        self.footer(s)
+            top = max(ph.top + ph.height for ph in s.placeholders) / EMU_PER_IN + 0.25
+        else:
+            s = self.blank_slide()
+            top = self.header(s, kicker, title)
+            self.footer(s)
+        if self._modules:
+            self._module_progress(s)
         return s, top
 
     def final_slide(self, title, subtitle):
@@ -243,8 +262,9 @@ class Components:
         n, gap = len(cards), 0.3
         cw = (self.W - 2 * self._m - gap * (n - 1)) / n
         for i, c in enumerate(cards):
-            self._card(s, self._m + i * (cw + gap), y, cw, height, c["title"], c["lines"],
-                      c.get("accent", "accent"), c.get("tag"), c.get("icon"))
+            with self._item(s):
+                self._card(s, self._m + i * (cw + gap), y, cw, height, c["title"], c["lines"],
+                           c.get("accent", "accent"), c.get("tag"), c.get("icon"))
         return y + height
 
     # ── content components ──
@@ -254,11 +274,12 @@ class Components:
         cw = (self.W - 2 * self._m - gap * (n - 1)) / n
         for i, st in enumerate(stats):
             x = self._m + i * (cw + gap)
-            self.rect(s, x, top, cw, 2.5, fill="primary", radius=0.05)
-            self.text(s, x, top + 0.3, cw, 1.25, st["big"], size=66, color="highlight", font="heading",
-                      bold=True, align="center", anchor="middle")
-            self.text(s, x + 0.3, top + 1.6, cw - 0.6, 0.8, st["cap"], size=13, color="on_primary",
-                      align="center")
+            with self._item(s):
+                self.rect(s, x, top, cw, 2.5, fill="primary", radius=0.05)
+                self.text(s, x, top + 0.3, cw, 1.25, st["big"], size=66, color="highlight", font="heading",
+                          bold=True, align="center", anchor="middle")
+                self.text(s, x + 0.3, top + 1.6, cw - 0.6, 0.8, st["cap"], size=13, color="on_primary",
+                          align="center")
 
     def _items(self, items, size, marker, color):
         paras = []
@@ -278,12 +299,13 @@ class Components:
         sides = ((self._m, ltitle, litems, "surface", "card_border", "muted", "muted", "text"),
                  (self._m + cw + gap, rtitle, ritems, "primary", None, "accent", "highlight", "on_primary"))
         for x, title, items, fill, line, head, marker, color in sides:
-            self.rect(s, x, top, cw, h, fill=fill, line=line, radius=0.05)
-            self.rect(s, x, top, cw, 0.6, fill=head, radius=0.05)
-            self.text(s, x + 0.3, top + 0.08, cw - 0.6, 0.45, title, size=15, color="on_primary",
-                      font="heading", bold=True, anchor="middle")
-            self.text(s, x + 0.3, top + 0.75, cw - 0.6, h - 0.95, self._items(items, 13, marker, color),
-                      anchor="middle")
+            with self._item(s):
+                self.rect(s, x, top, cw, h, fill=fill, line=line, radius=0.05)
+                self.rect(s, x, top, cw, 0.6, fill=head, radius=0.05)
+                self.text(s, x + 0.3, top + 0.08, cw - 0.6, 0.45, title, size=15, color="on_primary",
+                          font="heading", bold=True, anchor="middle")
+                self.text(s, x + 0.3, top + 0.75, cw - 0.6, h - 0.95, self._items(items, 13, marker, color),
+                          anchor="middle")
         return top + h
 
     def timeline(self, s, top, steps, box_h=2.5):
@@ -293,14 +315,18 @@ class Components:
         ink = self._ink("surface")
         for i, st in enumerate(steps):
             x = self._m + i * (cw + gap)
-            self._card_body(s, x, top, cw, box_h)
-            self.oval(s, x + (cw - bd) / 2, top - 0.31, bd, bd, fill="accent")
-            self.text(s, x + (cw - bd) / 2, top - 0.31, bd, bd, str(i + 1), size=18, color="on_primary",
-                      font="heading", bold=True, align="center", anchor="middle")
-            paras = [[{"text": st["t"], "size": 13, "bold": True, "font": "heading", "color": ink}], _gap(10),
-                     [{"text": st["a"], "size": 11, "bold": True, "font": "heading", "color": "accent"}]]
-            self.text(s, x + 0.18, top + 0.42, cw - 0.36, box_h - 0.58, paras, align="center", anchor="middle",
-                      line_spacing=1.0)
+            with self._item(s):
+                self._timeline_step(s, x, top, cw, box_h, bd, i, st, ink)
+
+    def _timeline_step(self, s, x, top, cw, box_h, bd, i, st, ink):
+        self._card_body(s, x, top, cw, box_h)
+        self.oval(s, x + (cw - bd) / 2, top - 0.31, bd, bd, fill="accent")
+        self.text(s, x + (cw - bd) / 2, top - 0.31, bd, bd, str(i + 1), size=18, color="on_primary",
+                  font="heading", bold=True, align="center", anchor="middle")
+        paras = [[{"text": st["t"], "size": 13, "bold": True, "font": "heading", "color": ink}], _gap(10),
+                 [{"text": st["a"], "size": 11, "bold": True, "font": "heading", "color": "accent"}]]
+        self.text(s, x + 0.18, top + 0.42, cw - 0.36, box_h - 0.58, paras, align="center", anchor="middle",
+                  line_spacing=1.0)
 
     def chain(self, s, x, y, w, h, steps, accent="accent", size=12):
         """Boxes joined by arrows: [A] → [B] → [C]. Steps: {t, a?}."""
@@ -308,16 +334,20 @@ class Components:
         bw = (w - arrow * (n - 1)) / n
         ink = self._ink("surface")
         for i, st in enumerate(steps):
-            cx = x + i * (bw + arrow)
-            self._card_body(s, cx, y, bw, h, accent)
-            self.rect(s, cx, y, 0.08, h, fill=accent, radius=0.5)
-            paras = [[{"text": st["t"], "size": size, "bold": True, "font": "heading", "color": ink}]]
-            if st.get("a"):
-                paras += [_gap(4), [{"text": st["a"], "size": size - 2, "color": "muted"}]]
-            self.text(s, cx + 0.24, y + 0.05, bw - 0.4, h - 0.1, paras, anchor="middle", line_spacing=1.0)
-            if i < n - 1:
-                self.text(s, cx + bw, y, arrow, h, "→", size=17, color="muted", bold=True, align="center",
-                          anchor="middle")
+            with self._item(s):
+                self._chain_step(s, x, y, h, bw, arrow, n, i, st, accent, size, ink)
+
+    def _chain_step(self, s, x, y, h, bw, arrow, n, i, st, accent, size, ink):
+        cx = x + i * (bw + arrow)
+        self._card_body(s, cx, y, bw, h, accent)
+        self.rect(s, cx, y, 0.08, h, fill=accent, radius=0.5)
+        paras = [[{"text": st["t"], "size": size, "bold": True, "font": "heading", "color": ink}]]
+        if st.get("a"):
+            paras += [_gap(4), [{"text": st["a"], "size": size - 2, "color": "muted"}]]
+        self.text(s, cx + 0.24, y + 0.05, bw - 0.4, h - 0.1, paras, anchor="middle", line_spacing=1.0)
+        if i < n - 1:
+            self.text(s, cx + bw, y, arrow, h, "→", size=17, color="muted", bold=True, align="center",
+                      anchor="middle")
 
     def maprow(self, s, top, rows):
         """Rows of «chip → text». Rows: (chip, lead, rest); returns the y after the last row."""
@@ -325,18 +355,22 @@ class Components:
         ink = self._ink(self.brand.components["content_bg"])
         y = top
         for name, lead, rest in rows:
-            self.rect(s, self._m, y, chip_w, h, fill="primary", radius=0.14)
-            self.text(s, self._m + 0.16, y, chip_w - 0.32, h, name, size=size - 1, color="highlight",
-                      font="heading", bold=True, align="center", anchor="middle", line_spacing=1.0)
-            ax = self._m + chip_w
-            self.text(s, ax, y, 0.34, h, "→", size=15, color="muted", bold=True, align="center", anchor="middle")
-            runs = [{"text": lead, "size": size, "bold": True, "font": "heading", "color": ink}]
-            if rest:
-                runs.append({"text": "  " + rest, "size": size - 1, "color": "muted"})
-            tx = ax + 0.34
-            self.text(s, tx, y, self.W - self._m - tx, h, [runs], anchor="middle")
+            with self._item(s):
+                self._maprow_row(s, y, h, chip_w, size, ink, name, lead, rest)
             y += h + gap
         return y
+
+    def _maprow_row(self, s, y, h, chip_w, size, ink, name, lead, rest):
+        self.rect(s, self._m, y, chip_w, h, fill="primary", radius=0.14)
+        self.text(s, self._m + 0.16, y, chip_w - 0.32, h, name, size=size - 1, color="highlight",
+                  font="heading", bold=True, align="center", anchor="middle", line_spacing=1.0)
+        ax = self._m + chip_w
+        self.text(s, ax, y, 0.34, h, "→", size=15, color="muted", bold=True, align="center", anchor="middle")
+        runs = [{"text": lead, "size": size, "bold": True, "font": "heading", "color": ink}]
+        if rest:
+            runs.append({"text": "  " + rest, "size": size - 1, "color": "muted"})
+        tx = ax + 0.34
+        self.text(s, tx, y, self.W - self._m - tx, h, [runs], anchor="middle")
 
     def numbered_grid(self, s, top, items, height=None):
         """Two columns of numbered items. Items: (number, label)."""
@@ -347,10 +381,12 @@ class Components:
         for idx, (num, label) in enumerate(items):
             x = self._m + (idx // rows) * (cw + gap)
             y = top + (idx % rows) * rh + (rh - bd) / 2
-            self.oval(s, x, y, bd, bd, fill="primary")
-            self.text(s, x, y, bd, bd, num, size=14, color="highlight", font="heading", bold=True,
-                      align="center", anchor="middle")
-            self.text(s, x + bd + 0.22, y, cw - bd - 0.22, bd, label, size=14, anchor="middle", line_spacing=1.0)
+            with self._item(s):
+                self.oval(s, x, y, bd, bd, fill="primary")
+                self.text(s, x, y, bd, bd, num, size=14, color="highlight", font="heading", bold=True,
+                          align="center", anchor="middle")
+                self.text(s, x + bd + 0.22, y, cw - bd - 0.22, bd, label, size=14, anchor="middle",
+                          line_spacing=1.0)
 
     def code_block(self, s, top, lines, height=3.6, note=None, valign="bias"):
         """Monospaced block on a primary panel; lines starting with "# " are highlighted. Returns the
@@ -377,7 +413,8 @@ class Components:
         widths = [ar * h for ar in ars]
         x = self._m + (total - sum(widths) - gap * (len(items) - 1)) / 2
         for it, w in zip(items, widths):
-            self.image(s, it["path"], x, top, w, h + cap_h, caption=it.get("caption"), frame=True)
+            with self._item(s):
+                self.image(s, it["path"], x, top, w, h + cap_h, caption=it.get("caption"), frame=True)
             x += w + gap
 
     def split_image(self, s, top, path, items, side="right", ratio=0.4, caption=None):

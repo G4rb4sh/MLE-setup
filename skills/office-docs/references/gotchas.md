@@ -117,6 +117,23 @@ the earlier decks and documents this kit replaces.
   standalone.
 - Without `[docx] code_bg`, code blocks use F2F2F2 in every brand.
 
+## Motion (animations and Morph)
+
+- A PDF/PNG never shows motion: check it with `render.py FILE --video` (PowerPoint on macOS). The MP4
+  plays every click and transition in order; look at the frames in `FILE-video/`.
+- Morph matches shapes across consecutive slides by an identical `!!name` and the same shape type.
+  Different names or types fall back to a plain fade. It goes on the arriving slide.
+- Two animations on one shape need different `grpId` values or PowerPoint silently drops one (the
+  motion path of the module bar disappeared until that was fixed). `build_timing` handles it.
+- A placeholder animated by its layout plays on every slide; animating it again on the slide makes it
+  play twice. `deck.py check` reports `double_animation`.
+- Very large translucent text (alpha on a 200+ pt number) renders with halos around the glyphs in
+  PowerPoint. Use a solid color mixed toward the background instead (as the section number does).
+- A module-change separator holds the previous module's shapes too (they leave on the click). Static
+  exports would overlay both states, so `render.py` prints them from a copy without them.
+- PowerPoint is sandboxed: the video, like the PDF, is written inside its container; any other folder
+  triggers a "Grant File Access" dialog and the export times out.
+
 ## Python dependencies and the network
 
 - Scripts declare their dependencies in PEP 723 headers and run with

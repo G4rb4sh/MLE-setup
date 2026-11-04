@@ -6,7 +6,8 @@ description: >
   from scratch. Use when the user says "armá una ppt de status", "deck del
   proyecto", "presentación para el cliente", "pasá el plan a Word", "exportá a
   docx", "documentación de entrega en Word", "sumá esta ppt como plantilla",
-  "nueva plantilla/marca". Not for: spreadsheets, editing a client's existing
+  "nueva plantilla/marca", "con animaciones", "que entre de a poco",
+  "cambio de módulo animado". Not for: spreadsheets, editing a client's existing
   deck, writing the content (status-update/handoff).
 ---
 
@@ -17,7 +18,7 @@ A deck is a short Python script that draws native, editable shapes with
 logos and templates come from a **brand** folder, so the same script changes
 look by changing `--brand`.
 
-Decks have three layers, and you can use any of them on any slide:
+Decks have three layers, plus optional motion, and you can use any of them on any slide:
 1. **Tokens**: brand colors (`"accent"`, `"primary"`...), fonts, and a grid.
    Any hex (`"E91E63"`) also works wherever a token is accepted.
 2. **Primitives**: `rect`, `oval`, `line`, `arrow`, `text` (mixed runs),
@@ -25,6 +26,11 @@ Decks have three layers, and you can use any of them on any slide:
    free position in inches.
 3. **Components**: title/section/content/final slides, cards, stats, compare,
    timeline, chain, diagram nodes and more, all drawn with the primitives.
+
+4. **Motion** (opt-in: brand `[deck] motion = true` or `Deck(..., motion=True)`):
+   fades between slides, every component entering one item per click, and
+   `d.modules([...])` for an animated module change on section slides. Real
+   PowerPoint animations; see "Motion" in `references/deck-api.md`.
 
 Components are shortcuts, not limits. If the slide you picture is not a
 component, compose it from primitives: a diagram, a dashboard, a cover with a
@@ -40,6 +46,7 @@ pymupdf). If pypi.org is blocked, see `references/gotchas.md`.
 | Task | Command |
 | --- | --- |
 | Build a deck and render it | `uv run "$OD/scripts/render.py" out.pptx --build build_deck.py` |
+| Also check animations (macOS + PowerPoint) | add `--video`: writes `out.mp4` and frames in `out-video/` |
 | Layout check only | `uv run "$OD/scripts/deck.py" check out.pptx` |
 | Markdown to Word | `uv run "$OD/scripts/md2docx.py" plan.md --brand NAME [-o plan.docx] [--no-word]` |
 | Render a file | `uv run "$OD/scripts/render.py" FILE [--dpi 150] [--pdf-only] [--out DIR]` |
@@ -90,7 +97,9 @@ name the script `deck.py` or `brand.py`, because it would shadow the library.
 6. **Look at every PNG** in `status-render/` and fix what you see: overflow,
    overlaps, empty areas, misaligned edges, low contrast, text too small to read
    from a meeting room. Then repeat steps 4–6. The check does not replace looking
-   at the slides.
+   at the slides. With motion, also render with `--video` (macOS + PowerPoint)
+   and look at the frames in `status-video/`: order of entrances, nothing playing
+   twice, module changes moving forward.
 7. **Deliver** the .pptx (it stays editable in PowerPoint). Add the PDF if the
    user asks for it (it sits next to the deck; `--pdf-only` skips the PNGs).
    Do not deliver the build script or the render folder unless asked.

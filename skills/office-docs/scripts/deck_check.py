@@ -4,7 +4,8 @@
 
 Kinds: off_slide (bbox past the slide edge), overflow (text taller than its box, autofit off),
 overlap (two text shapes crossing, neither containing the other), covered (a filled shape or a
-picture drawn after a text shape crosses it without containing it), long_title (> 55 chars).
+picture drawn after a text shape crosses it without containing it), long_title (> 55 chars),
+double_animation (a placeholder animated by its layout and again by the slide: it would play twice).
 It only reports; it never raises on issues and never blocks a build.
 """
 
@@ -18,6 +19,7 @@ from pptx import Presentation
 from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.oxml.ns import qn
 
+from deck_motion import animated_spids
 from deck_prims import EMU_PER_IN, est_lines
 
 OFF_SLIDE_TOL = 0.02  # inches
@@ -35,7 +37,7 @@ COVER_TOL = 0.01  # inches: overlaps thinner than this (rounding, touching edges
 class Issue:
     slide: int  # 1-based
     shape: str
-    kind: str  # off_slide | overflow | overlap | covered | long_title
+    kind: str  # off_slide | overflow | overlap | covered | long_title | double_animation
     detail: str
 
     def __str__(self) -> str:
@@ -59,21 +61,51 @@ def _off_slide(box, W, H) -> bool:
     return l < -OFF_SLIDE_TOL or t < -OFF_SLIDE_TOL or r > W + OFF_SLIDE_TOL or b > H + OFF_SLIDE_TOL
 
 
+def _layout_twin(sh):
+    """The layout placeholder a slide placeholder inherits from (same idx), else None."""
+    if not sh.is_placeholder:
+        return None
+    try:
+        layout = sh.part.slide_layout
+    except AttributeError:
+        return None
+    idx = sh.placeholder_format.idx
+    return next((p for p in layout.placeholders if p.placeholder_format.idx == idx), None)
+
+
+def _inherited_size(sh, level: int) -> float | None:
+    """Font size set by the placeholder's own or its layout's lstStyle for this paragraph level."""
+    for el in (sh._element, getattr(_layout_twin(sh), "_element", None)):
+        if el is None:
+            continue
+        d = el.find(f".//{qn('a:lstStyle')}/{qn(f'a:lvl{level + 1}pPr')}/{qn('a:defRPr')}")
+        if d is not None and d.get("sz"):
+            return int(d.get("sz")) / 100
+    return None
+
+
 def _overflow(sh, box) -> str | None:
     """Detail when the estimated text height exceeds 1.05 x the box height minus its insets."""
     body = sh.text_frame._txBody.find(qn("a:bodyPr"))
     if body is not None and (body.find(qn("a:normAutofit")) is not None
                              or body.find(qn("a:spAutoFit")) is not None):
         return None
-    ins = {k: (int(body.get(k)) / EMU_PER_IN if body is not None and body.get(k) is not None else v)
-           for k, v in DEFAULT_INSETS.items()}
+    twin = _layout_twin(sh)
+    twin_body = twin.text_frame._txBody.find(qn("a:bodyPr")) if twin is not None else None
+
+    def inset(k, default):
+        for b in (body, twin_body):
+            if b is not None and b.get(k) is not None:
+                return int(b.get(k)) / EMU_PER_IN
+        return default
+    ins = {k: inset(k, v) for k, v in DEFAULT_INSETS.items()}
     width = box[2] - box[0] - ins["lIns"] - ins["rIns"]
     avail = (box[3] - box[1] - ins["tIns"] - ins["bIns"]) * 72
     wrap = body is None or body.get("wrap") != "none"
     need = 0.0
     for p in sh.text_frame.paragraphs:
         sizes = [r.font.size.pt for r in p.runs if r.font.size is not None]
-        size = max(sizes) if sizes else DEFAULT_SIZE_PT
+        size = max(sizes) if sizes else (_inherited_size(sh, p.level) or DEFAULT_SIZE_PT)
         segments = p.text.split("\v")  # line breaks (<a:br>) start a new line
         lines = sum(est_lines(seg, size, width) for seg in segments) if wrap else len(segments)
         need += lines * size * LINE_HEIGHT
@@ -126,6 +158,14 @@ def check_presentation(prs) -> list[Issue]:
     W, H = prs.slide_width / EMU_PER_IN, prs.slide_height / EMU_PER_IN
     issues: list[Issue] = []
     for n, slide in enumerate(prs.slides, 1):
+        layout = slide.slide_layout
+        by_layout = animated_spids(layout._element)
+        layout_idx = {p.placeholder_format.idx for p in layout.placeholders if p.shape_id in by_layout}
+        by_slide = animated_spids(slide._element)
+        for ph in slide.placeholders:
+            if ph.shape_id in by_slide and ph.placeholder_format.idx in layout_idx:
+                issues.append(Issue(n, ph.name, "double_animation",
+                                    f"animated by layout {layout.name!r} and again by the slide"))
         texts, drawn = [], []  # drawn: (name, box, has text, opaque) in z-order
         for sh in slide.shapes:
             box = _bbox(sh)

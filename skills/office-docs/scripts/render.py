@@ -7,7 +7,10 @@
     res = render("out.pptx")          # out.pdf + out-render/01.png, 02.png, ...
     res = render("doc.docx", pdf_only=True)
 
-CLI: `uv run render.py FILE [--build SCRIPT] [--dpi N] [--pdf-only] [--out DIR]` prints the paths.
+CLI: `uv run render.py FILE [--build SCRIPT] [--dpi N] [--pdf-only] [--out DIR] [--video]` prints the paths.
+`--video` (.pptx, PowerPoint on macOS) also exports FILE.mp4 with every click and transition played,
+plus frames in `<stem>-video/` when ffmpeg is installed: the way to check animations.
+Decks with animated module changes are exported to PDF from a print copy (final state only).
 `--build` first runs SCRIPT (cwd = its folder, this scripts dir prepended to PYTHONPATH)
 to regenerate FILE.
 
@@ -276,6 +279,75 @@ def pdf_to_png(pdf: Path, out_dir: Path, dpi: int = 150) -> list[Path]:
     return paths
 
 
+_VIDEO_ACTION = """\
+save $doc in POSIX file moviePath as save as movie
+-- the movie is written in the background: wait until its size stops changing, then close
+set lastSize to -1
+set stable to 0
+repeat $rounds times
+  delay 2
+  tell current application
+    set sz to (do shell script "stat -f %z " & quoted form of moviePath & " 2>/dev/null || echo 0") as integer
+  end tell
+  if sz > 0 and sz = lastSize then
+    set stable to stable + 1
+    if stable >= 3 then exit repeat
+  else
+    set stable to 0
+  end if
+  set lastSize to sz
+end repeat
+if stable < 3 then error "the movie was still being written after $seconds s; try a shorter deck" number 9002"""
+
+
+VIDEO_WAIT_S = 1200   # longest the movie may take to finish writing (2 s polls)
+OPEN_WAIT_S = 60      # the copy must open within this (see _OSASCRIPT)
+
+
+def _video_script(app: str, copy: Path, out: Path) -> str:
+    action = Template(_VIDEO_ACTION).safe_substitute(rounds=VIDEO_WAIT_S // 2, seconds=VIDEO_WAIT_S)
+    return office_script(app, copy, action, setup=f"set moviePath to {applescript_quote(out)}",
+                         timeout=OPEN_WAIT_S + VIDEO_WAIT_S + 60)
+
+
+def export_video(src: Path, mp4: Path) -> Path:
+    """Export a .pptx to MP4 with PowerPoint (macOS only): clicks and transitions play in order."""
+    src, mp4 = Path(src).resolve(), Path(mp4).resolve()
+    app = office_app(src.suffix)
+    if app != "Microsoft PowerPoint":
+        raise RenderUnavailable("--video needs Microsoft PowerPoint on macOS (.pptx only).")
+    with office_workdir(app) as td:
+        copy = td / temp_copy_name(src.suffix)
+        shutil.copyfile(src, copy)
+        out = copy.with_suffix(".mp4")
+        r = run_office_script(app, copy, _video_script(app, copy, out), timeout=OPEN_WAIT_S + VIDEO_WAIT_S + 60)
+        if r.returncode != 0:
+            err = r.stderr.strip()
+            hint = permission_hint(app, err)
+            if hint:
+                raise RenderUnavailable(hint)
+            raise RuntimeError(f"{app} could not export {src.name} to video: {err}{dialog_hint(app, err)}")
+        if not out.exists() or out.stat().st_size == 0:
+            raise RuntimeError(f"{app} reported success but wrote no video for {src.name}")
+        mp4.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(out, mp4)
+    return mp4
+
+
+def video_frames(mp4: Path, out_dir: Path, fps: float = 2) -> list[Path]:
+    """Frames of the video (needs ffmpeg) to look at the animations; [] without ffmpeg."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return []
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("f_*.png"):
+        old.unlink()
+    subprocess.run([ffmpeg, "-loglevel", "error", "-i", str(mp4), "-vf", f"fps={fps},scale=960:-1",
+                    str(out_dir / "f_%04d.png")], check=True, timeout=EXPORT_TIMEOUT_S)
+    return sorted(out_dir.glob("f_*.png"))
+
+
 def run_build(script: Path) -> None:
     """Run a build script with this scripts dir importable; raise CalledProcessError on failure."""
     script = Path(script).resolve()
@@ -284,12 +356,26 @@ def run_build(script: Path) -> None:
     subprocess.run([sys.executable, str(script)], cwd=script.parent, env=env, check=True)
 
 
+def _export_static(path: Path, pdf: Path) -> Path:
+    """PDF of `path`; decks with animated module changes go through a print copy (final state only)."""
+    from deck_anim import has_module_changes, print_copy
+    try:
+        animated = path.suffix.lower() == ".pptx" and has_module_changes(path)
+    except Exception:  # not a valid package: let the exporter report it
+        animated = False
+    if not animated:
+        return export_pdf(path, pdf)
+    with tempfile.TemporaryDirectory(prefix=WORKDIR_PREFIX) as td:
+        printable = print_copy(path, Path(td) / path.name)
+        return export_pdf(printable, pdf)
+
+
 def render(path: Path, dpi: int = 150, pdf_only: bool = False, out_dir: Path | None = None) -> RenderResult:
     """Export `path` to a PDF next to it, then PNGs into `out_dir` (default `<stem>-render/`)."""
     path = Path(path).resolve()
     if not path.exists():
         raise FileNotFoundError(path)
-    pdf = export_pdf(path, path.with_suffix(".pdf"))
+    pdf = _export_static(path, path.with_suffix(".pdf"))
     if pdf_only:
         return RenderResult(pdf)
     out = Path(out_dir) if out_dir else path.with_name(f"{path.stem}-render")
@@ -303,12 +389,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dpi", type=int, default=150)
     ap.add_argument("--pdf-only", action="store_true")
     ap.add_argument("--out", metavar="DIR", help="PNG folder (default: <stem>-render/ next to FILE)")
+    ap.add_argument("--video", action="store_true",
+                    help="also export FILE.mp4 (PowerPoint, macOS) and frames in <stem>-video/ to check animations")
     args = ap.parse_args(argv)
     try:
         if args.build:
             run_build(Path(args.build))
         res = render(Path(args.file), dpi=args.dpi, pdf_only=args.pdf_only,
                      out_dir=Path(args.out) if args.out else None)
+        if args.video:
+            src = Path(args.file).resolve()
+            mp4 = export_video(src, src.with_suffix(".mp4"))
+            frames = video_frames(mp4, src.with_name(f"{src.stem}-video"))
+            print(mp4)
+            print(f"{len(frames)} frames in {src.with_name(src.stem + '-video')}" if frames
+                  else "no frames (install ffmpeg to extract them)")
     except subprocess.CalledProcessError as e:
         print(f"build failed: {e}", file=sys.stderr)
         return e.returncode or 1

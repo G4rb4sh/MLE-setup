@@ -145,6 +145,8 @@ class Primitives:
                 self._run(p, rest, size, "text")
             else:
                 self._run(p, txt, size - (1 if sub else 0), "muted" if sub else "text")
+        if hasattr(self, "_animate_paragraphs"):
+            self._animate_paragraphs(s, sh, [not it.startswith("  ") for it in items])
         return sh
 
     def chip(self, s, x, y, label, fill="accent", color="on_primary", size=9, w=None, h=0.26):

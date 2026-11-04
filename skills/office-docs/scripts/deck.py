@@ -30,6 +30,7 @@ from pptx.util import Emu
 
 from brand import COLOR_TOKENS, Brand, BrandError, load_brand, normalize_hex
 from deck_check import check_file, check_presentation
+from deck_anim import Motion
 from deck_components import Components
 from deck_prims import EMU_PER_IN, Primitives
 
@@ -39,9 +40,15 @@ BLANK_LAYOUT = 6  # "Blank" in python-pptx's default template
 FONT_ROLES = ("body", "heading", "mono")
 
 
-class Deck(Primitives, Components):
-    def __init__(self, brand: str | Path | Brand, footer: str | None = None, cwd: Path | None = None):
+class Deck(Primitives, Components, Motion):
+    def __init__(self, brand: str | Path | Brand, footer: str | None = None, cwd: Path | None = None,
+                 motion: bool | None = None):
         self.brand = brand if isinstance(brand, Brand) else load_brand(brand, cwd=cwd)
+        self.motion = self.brand.motion if motion is None else motion
+        self._anim: dict[int, list] = {}
+        self._modules: list[str] = []
+        self._module = 0
+        self._morph_next = False
         self.footer_text = self.brand.footer if footer is None else footer
         template = self.brand.template
         if template is None:
@@ -118,6 +125,7 @@ class Deck(Primitives, Components):
         removed, and `bg=None` leaves the background unset so the master's fill shows through.
         """
         s = self.prs.slides.add_slide(self._blank_layout())
+        self._new_slide_motion(s)
         for ph in list(s.placeholders):
             ph._element.getparent().remove(ph._element)
         if bg or self.brand.template is None:

@@ -36,7 +36,7 @@ because it would shadow the library.
 
 | Member | What it is |
 | --- | --- |
-| `Deck(brand, footer=None, cwd=None)` | `footer` overrides `[deck] footer` for this deck; `cwd` is where `./brands` is searched |
+| `Deck(brand, footer=None, cwd=None, motion=None)` | `footer` overrides `[deck] footer` for this deck; `cwd` is where `./brands` is searched; `motion` turns animations on or off (default: the brand's `[deck] motion`, else off). See [Motion](#motion). |
 | `d.W`, `d.H` | slide width and height in inches |
 | `d.brand` | the loaded brand: `.colors`, `.fonts`, `.components`, `.grid`, `.logos` (name → Path), `.footer`, `.template`, `.layouts`, `.docx` |
 | `d.prs` | the python-pptx `Presentation` (escape hatch) |
@@ -157,7 +157,7 @@ drawn.
 
 | Call | Returns |
 | --- | --- |
-| `d.title_slide(kicker, title, subtitle)` | slide |
+| `d.title_slide(kicker, title, subtitle, image=None)` | slide. `image`: a photo in the layout's picture placeholder (template brands) or the right 40% of a drawn cover, cropped to fill |
 | `d.section_slide(number, title, image=None, caption=None, kicker="SECCIÓN")` | slide. `number` is a string, and the kicker reads `{kicker} {number}` (`kicker="PART"` gives `PART 02`). An `image` replaces the big number; on a template layout it goes behind the layout's text. |
 | `d.content_slide(kicker, title)` | `(slide, top)`: a header plus a footer with the page number; `top` is where the body starts |
 | `d.final_slide(title, subtitle)` | slide |
@@ -274,6 +274,52 @@ the width.
 ```python
 d.split_image(s, top, "photo.png", ["Contexto: tres planillas", "Dolor: dos días"], side="right", ratio=0.45)
 ```
+
+## Motion
+
+Animations are what make a deck feel alive in the room: content that arrives with the speaker instead of
+all at once. They are written as real PowerPoint animations, so they play on Windows and macOS.
+
+Turn them on per brand (`[deck] motion = true`) or per deck (`Deck("acme", motion=True)`). With motion:
+
+- every slide gets a 0.7 s fade;
+- every component enters **one item per click**: each card of `cards_row`, each panel of `stat_row`, the
+  left then the right side of `compare`, each step of `timeline` and `chain`, each item of
+  `numbered_grid` and `maprow`, each picture of `image_row`, and each top-level line of `bullets`
+  (sub-bullets come with their parent). Components on the same slide add up in drawing order;
+- titles, kickers, footers and backgrounds never animate.
+
+| Call | What it does |
+| --- | --- |
+| `d.animate(s, shapes, effect="rise", together=False)` | reveal shapes you drew freely: one click each, or one click for all with `together=True`. `effect`: `rise` (fade + small upward float) or `fade`. Works even with motion off. |
+| `d.modules(["Datos", "Modelo", "Entrega"])` | module navigation (below) |
+
+**Modules.** After `d.modules([...])`, `d.section_slide("02", "Modelo")` becomes an animated module
+change, drawn the same way on every brand: the slide arrives with Morph still showing module 01, and one
+click slides the progress bar to 02 while the number and title cross-fade. Content slides carry a thin
+progress bar at the bottom edge and the module number at the right end of the kicker line (left out when
+it would cross other text). The first separator has no click. `number` must be `"1"`…`str(len(modules))`;
+`image`/`caption` are not accepted on module separators (they always show the big number).
+
+```python
+d = Deck("acme", motion=True)
+d.modules(["Contexto", "Cómo trabajamos"])
+d.title_slide("CLASE 01", "Intro", "Qué vamos a ver", image="cover.jpg")
+d.section_slide("01", "Contexto", kicker="MÓDULO")
+s, top = d.content_slide("PUNTO DE PARTIDA", "El 88 % no llega a producción")
+d.stat_row(s, top, [{"big": "88%", "cap": "de los pilotos"}, {"big": "95%", "cap": "sin retorno"}])
+d.section_slide("02", "Cómo trabajamos", kicker="MÓDULO")   # arrives on 01, one click → 02
+```
+
+**Checking motion.** A PDF or PNG shows the final state only. To see the motion, export a video on macOS
+with PowerPoint: `render.py deck.pptx --video` writes `deck.mp4` (every click and transition played) and
+frames in `deck-video/` (with ffmpeg). Separators with a module change hold both states; `render.py`
+exports their PDF from a print copy (`deck_anim.print_copy`) so the PNGs show only the final state.
+
+Low level (`deck_motion.py`): `set_transition(elm, "fade"|"morph", ms)`, `build_timing(elm, [Step(...)])`
+with `Step(spid, para=None, effect="rise"|"fade"|"appear"|"fade_out"|"disappear"|"move", start="click"|"with",
+delay_ms=0, dur_ms=500, dx=0, dy=0)`, and `animated_spids(elm)`. They work on slides and on template
+layouts (a layout animation plays on every slide that uses it).
 
 ## Diagram pieces
 

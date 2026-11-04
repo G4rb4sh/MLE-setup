@@ -242,3 +242,86 @@ def test_close_error_does_not_mask_action_error():
     assert re.match(r"\s*try\n\s*close presentation nm saving no\n\s*on error m number n\n"
                     r"\s*if failure is missing value then set failure to \{m, n\}\n\s*end try\n"
                     r"\s*if failure is not missing value then error", after), after
+
+
+def _module_deck(path):
+    from deck import Deck
+    d = Deck("neutral", motion=True)
+    d.modules(["A", "B"])
+    d.section_slide("01", "A")
+    d.content_slide("K", "T")
+    d.section_slide("02", "B")
+    d.save(path)
+    return path
+
+
+def test_pdf_of_module_changes_comes_from_a_print_copy(monkeypatch, tmp_path):
+    from deck_anim import PREVIOUS_STATE
+    seen = []
+
+    def fake_export(src, pdf):
+        seen.append(Path(src).read_bytes())
+        return _pdf(pdf, 1)
+
+    monkeypatch.setattr(render, "export_pdf", fake_export)
+    src = _module_deck(tmp_path / "m.pptx")
+    render.render(src, pdf_only=True)
+    import io
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(seen[0])) as z:
+        assert not any(PREVIOUS_STATE.encode() in z.read(n) for n in z.namelist() if n.endswith(".xml"))
+    assert src.exists() and PREVIOUS_STATE.encode() in b"".join(
+        zipfile.ZipFile(src).read(n) for n in zipfile.ZipFile(src).namelist() if n.endswith(".xml"))
+
+
+def test_video_script_waits_for_the_movie_and_closes_only_the_copy(tmp_path):
+    copy = tmp_path / "office-docs-1234abcd.pptx"
+    s = render._video_script("Microsoft PowerPoint", copy, tmp_path / "out.mp4")
+    assert "save as movie" in s and "stat -f %z" in s
+    assert 'close presentation nm saving no' in s and "presentation 1" not in s
+
+
+def test_video_needs_powerpoint_on_macos(monkeypatch, tmp_path):
+    monkeypatch.setattr(render, "office_app", lambda suffix: None)
+    src = tmp_path / "d.pptx"
+    src.write_bytes(b"")
+    with pytest.raises(RenderUnavailable):
+        render.export_video(src, tmp_path / "d.mp4")
+
+
+def test_main_video_flag(monkeypatch, tmp_path, capsys):
+    calls = []
+    monkeypatch.setattr(render, "render", lambda *a, **k: render.RenderResult(tmp_path / "d.pdf"))
+    monkeypatch.setattr(render, "export_video", lambda src, mp4: calls.append(mp4) or mp4)
+    monkeypatch.setattr(render, "video_frames", lambda mp4, out, fps=2: [])
+    assert render.main([str(tmp_path / "d.pptx"), "--video", "--pdf-only"]) == 0
+    assert calls == [tmp_path / "d.mp4"]
+
+
+@pytest.mark.skipif(os.environ.get("OFFICE_DOCS_RENDER") != "1", reason="set OFFICE_DOCS_RENDER=1")
+def test_real_video(tmp_path):
+    src = _module_deck(tmp_path / "m.pptx")
+    mp4 = render.export_video(src, tmp_path / "m.mp4")
+    assert mp4.stat().st_size > 10_000
+
+
+def test_video_script_fails_when_the_movie_never_settles(tmp_path):
+    s = render._video_script("Microsoft PowerPoint", tmp_path / "office-docs-1234abcd.pptx", tmp_path / "o.mp4")
+    assert "if stable < 3 then error" in s
+
+
+def test_video_timeout_covers_open_wait_and_export_loop(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_run(app, copy, script, timeout=render.EXPORT_TIMEOUT_S):
+        seen["timeout"] = timeout
+        out = copy.with_suffix(".mp4")
+        out.write_bytes(b"x" * 100)
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(render, "office_app", lambda suffix: "Microsoft PowerPoint")
+    monkeypatch.setattr(render, "run_office_script", fake_run)
+    src = tmp_path / "d.pptx"
+    src.write_bytes(b"")
+    render.export_video(src, tmp_path / "d.mp4")
+    assert seen["timeout"] >= 60 + render.VIDEO_WAIT_S + 30
