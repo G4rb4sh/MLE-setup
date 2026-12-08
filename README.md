@@ -1,5 +1,7 @@
 # MLE-setup
 
+> **Frozen (December 2026): no further updates.** It stays installable as is. Its successor is a private setup.
+
 Agent plugin for B2B ML consulting, for GitHub Copilot CLI (compatible with
 Claude Code). It complements two upstream plugins instead of copying them:
 
