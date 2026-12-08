@@ -71,6 +71,9 @@ name the script `deck.py` or `brand.py`, because it would shadow the library.
    the status-update / handoff skills; this skill formats it. For a deck,
    write one line per slide (the message, then what shows it) and keep titles
    under ~55 characters. For a document, write the Markdown with front matter.
+   If the content comes from a spec, plan, earlier deliverable, or chat, rewrite
+   it for the client: drop its internal labels ("Parte A/B", phases, task ids)
+   and working shorthand, then grep the source for them before rendering.
 3. **Compose.** Write `build_deck.py` in the user's project (not in the
    plugin):
    ```python
